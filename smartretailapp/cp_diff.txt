@@ -1,0 +1,144 @@
+--- recovered_App.js
++++ src/App.js
+@@ -62 +62 @@
+-        const prodRes = await fetch(`${API_BASE}/customer/products`, { headers: fetchHeaders() });
++        const prodRes = await fetch(`${API_BASE}/products`, { headers: fetchHeaders() });
+@@ -259,0 +260,18 @@
++            {/* Refer & Earn Card */}
++            {customerProfile && (
++              <div className="col-span-3 bg-gradient-to-tr from-pastel-purple/20 to-pastel-pink/20 border border-pastel-purple/35 p-6 rounded-3xl shadow-sm">
++                <div className="flex justify-between items-center">
++                  <div>
++                    <h3 className="text-sm font-bold text-slate-800">🎁 Refer & Earn Rewards Program</h3>
++                    <p className="text-xs text-slate-500 mt-1 font-semibold">Share your unique code. You and your friend both earn 50 loyalty points on signup!</p>
++                  </div>
++                  <div className="text-right">
++                    <span className="text-[10px] text-slate-400 font-bold block uppercase tracking-wider">My Referral Code</span>
++                    <span className="bg-white border-2 border-dashed border-pastel-purple text-pastel-purple-dark font-mono font-extrabold text-sm px-4 py-2 rounded-xl mt-1.5 block tracking-wide select-all shadow-sm">
++                      {customerProfile.referralCode}
++                    </span>
++                  </div>
++                </div>
++              </div>
++            )}
++
+@@ -295,0 +314,114 @@
++        {/* Tab 4: Shopping DNA & Alerts */}
++        {activeTab === 'DNA' && (
++          <div className="grid grid-cols-3 gap-6">
++            {/* Category DNA Chart */}
++            <div className="col-span-2 bg-white border border-pastel-slate-DEFAULT p-6 rounded-3xl shadow-sm">
++              <h3 className="text-sm font-bold text-slate-800 mb-2">🧬 Your Shopping DNA</h3>
++              <p className="text-[10px] text-slate-400 mb-4">A visual segment summary of your category buying patterns</p>
++              
++              {shoppingDna && shoppingDna.categoryStats.length > 0 ? (
++                <div className="h-64">
++                  <ResponsiveContainer width="100%" height="100%">
++                    <BarChart data={shoppingDna.categoryStats}>
++                      <CartesianGrid strokeDasharray="3 3" vertical={false} />
++                      <XAxis dataKey="category" fontSize={10} />
++                      <YAxis fontSize={10} />
++                      <Tooltip />
++                      <Bar dataKey="quantity" fill="#85C1E9" radius={[10, 10, 0, 0]} name="Units Purchased" />
++                    </BarChart>
++                  </ResponsiveContainer>
++                </div>
++              ) : (
++                <p className="text-xs text-slate-400 text-center py-12">No shopping history to calculate DNA. Buy items at POS to view stats!</p>
++              )}
++            </div>
++
++            {/* Smart Restock Alerts */}
++            <div className="bg-white border border-pastel-slate-DEFAULT p-6 rounded-3xl shadow-sm flex flex-col">
++              <h3 className="text-sm font-bold text-slate-800 mb-2">⏰ Smart Restock Alerts</h3>
++              <p className="text-[10px] text-slate-400 mb-4">Autopilot replenishment warnings based on your repurchase cadence</p>
++              
++              <div className="flex-1 overflow-y-auto space-y-3 max-h-64 pr-1">
++                {restockAlerts.map(alert => (
++                  <div key={alert.productId} className={`border p-3 rounded-2xl flex flex-col gap-1.5 ${alert.needsRestock ? 'bg-rose-50/20 border-rose-100' : 'bg-slate-50/50 border-slate-100'}`}>
++                    <div className="flex justify-between items-baseline">
++                      <h4 className="text-xs font-bold text-slate-800">{alert.productName}</h4>
++                      <span className={`text-[8px] font-bold px-2 py-0.5 rounded-full ${alert.needsRestock ? 'bg-pastel-red text-rose-800' : 'bg-slate-100 text-slate-500'}`}>
++                        {alert.needsRestock ? 'OVERDUE' : 'HEALTHY'}
++                      </span>
++                    </div>
++                    <p className="text-[9px] text-slate-400">Repurchase cadence: every {alert.purchaseCadenceDays} days</p>
++                    <p className="text-[9px] text-slate-500">Days since last checkout: {alert.daysSinceLastPurchase} days</p>
++                  </div>
++                ))}
++                {restockAlerts.length === 0 && (
++                  <p className="text-xs text-slate-400 text-center py-8 font-semibold">No restock alerts active.</p>
++                )}
++              </div>
++            </div>
++          </div>
++        )}
++
++        {/* Tab 5: My Wishlist */}
++        {activeTab === 'WISHLIST' && (
++          <div className="grid grid-cols-3 gap-6">
++            
++            {/* Add to Wishlist panel */}
++            <div className="bg-white border border-pastel-slate-DEFAULT p-6 rounded-3xl shadow-sm h-fit">
++              <h3 className="text-sm font-bold text-slate-800 mb-2">Add to Wishlist</h3>
++              <p className="text-[10px] text-slate-400 mb-4">Save products here to track availability and price drop notifications</p>
++              
++              <form onSubmit={handleAddToWishlist} className="space-y-4">
++                <div>
++                  <label className="block text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-1">Select Product</label>
++                  <select 
++                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs bg-white focus:outline-none font-semibold text-slate-700"
++                    value={selectedProdForWishlist}
++                    onChange={e => setSelectedProdForWishlist(e.target.value)}
++                    required
++                  >
++                    <option value="">-- Choose Product --</option>
++                    {allProducts.map(p => (
++                      <option key={p.productId} value={p.productId}>{p.name} (₹{p.unitPrice})</option>
++                    ))}
++                  </select>
++                </div>
++                
++                <button type="submit" className="w-full py-2.5 bg-pastel-blue-dark text-white font-bold rounded-xl text-xs hover-scale">
++                  Add Product
++                </button>
++              </form>
++            </div>
++
++            {/* Wishlist listings */}
++            <div className="col-span-2 bg-white border border-pastel-slate-DEFAULT p-6 rounded-3xl shadow-sm">
++              <h3 className="text-sm font-bold text-slate-800 mb-4">My Wishlisted Products</h3>
++              
++              <div className="grid grid-cols-2 gap-4">
++                {wishlist.map(p => (
++                  <div key={p.productId} className="border border-slate-100 p-4 rounded-2xl bg-slate-50/50 hover:bg-slate-50 flex flex-col justify-between">
++                    <div>
++                      <span className="text-[8px] uppercase tracking-wider font-extrabold text-slate-400 block">{p.category}</span>
++                      <h4 className="text-xs font-bold text-slate-800 mt-1">{p.name}</h4>
++                      <span className="block text-sm font-black text-slate-800 font-mono mt-2">₹{p.unitPrice.toFixed(2)}</span>
++                    </div>
++                    
++                    <div className="flex items-center justify-between mt-4 pt-3 border-t border-slate-100">
++                      <span className="bg-emerald-50 text-emerald-800 border border-emerald-100 text-[8px] font-bold px-2 py-0.5 rounded-full font-semibold">Price Lock Active</span>
++                      <button 
++                        onClick={() => handleRemoveFromWishlist(p.productId)}
++                        className="text-rose-500 hover:text-rose-700 text-xs font-extrabold transition-all hover-scale"
++                      >
++                        Remove
++                      </button>
++                    </div>
++                  </div>
++                ))}
++                {wishlist.length === 0 && (
++                  <p className="col-span-2 text-xs text-slate-400 text-center py-12 font-semibold">Your wishlist is empty. Save products to watch availability.</p>
++                )}
++              </div>
++            </div>
++          </div>
++        )}
++
+@@ -299,0 +432,4 @@
++
++// ==========================================
++// 6. SUPPLIER / VENDOR PORTAL
++// ==========================================

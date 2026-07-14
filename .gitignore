@@ -1,0 +1,31 @@
+# Node / React
+**/node_modules/
+**/build/
+**/dist/
+
+# Python
+**/__pycache__/
+**/*.pyc
+**/venv/
+**/.venv/
+
+# Java / Maven
+**/target/
+**/.mvn/
+**/mvnw
+**/mvnw.cmd
+
+# Environment and Secrets
+**/.env
+**/.env.*
+**/secrets/
+
+# Scratch & Debug Files
+**/build_output*.txt
+**/recovered_src/
+**/.DS_Store
+
+# Secrets
+**/application-local.yml
+**/application-local.properties
+**/application-secret.properties
