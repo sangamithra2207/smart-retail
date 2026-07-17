@@ -5,7 +5,7 @@ import {
 } from 'recharts';
 import { 
   LayoutDashboard, Store, Users, Brain, FileText, ShoppingCart, Award, Gift, LogOut, Search, Plus, Check, RefreshCw, AlertTriangle, ArrowRightLeft, User, Printer, Trash2, Key, Calendar, Clock, Sparkles, Camera, MessageSquare, Mic, Moon, Sun, Send, MessageCircle, Bell, X, XCircle, Minimize2,
-  Activity, ShieldAlert, TrendingUp, ArrowRight, Package, Truck, ScanLine, ListChecks, PackagePlus, Download
+  Eye, EyeOff, Activity, ShieldAlert, TrendingUp, ArrowRight, Package, Truck, ScanLine, ListChecks, PackagePlus, Download
 } from 'lucide-react';
 import { useToast } from '../../App';
 
@@ -14,12 +14,15 @@ const API_BASE = '/api';
 function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [authMode, setAuthMode] = useState('STAFF'); // STAFF, CUSTOMER_LOGIN, CUSTOMER_REGISTER
   const [regName, setRegName] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regPhone, setRegPhone] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [regReferralCode, setRegReferralCode] = useState('');
+  const [regOtp, setRegOtp] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
   
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
@@ -79,6 +82,33 @@ function Login() {
     }
   };
 
+  const handleSendOtp = async (e) => {
+    e.preventDefault();
+    if (!regEmail) {
+      showToast("Please enter your email address first.", "error");
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await fetch(`${API_BASE}/auth/customer-register/otp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: regEmail })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setOtpSent(true);
+        showToast("OTP sent successfully to your email!");
+      } else {
+        showToast(data.error || "Failed to send OTP.", "error");
+      }
+    } catch (err) {
+      showToast("Error connecting to server.", "error");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleCustomerRegister = async (e) => {
     e.preventDefault();
     setLoading(true);
@@ -91,7 +121,8 @@ function Login() {
           password: regPassword, 
           name: regName, 
           email: regEmail, 
-          referralCode: regReferralCode 
+          referralCode: regReferralCode,
+          otp: regOtp
         })
       });
       const data = await res.json();
@@ -219,7 +250,7 @@ function Login() {
           </form>
         ) : (
           <div className="space-y-4">
-              <form onSubmit={handleCustomerRegister} className="space-y-4">
+              <form onSubmit={otpSent ? handleCustomerRegister : handleSendOtp} className="space-y-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Full Name</label>
                   <input 
@@ -274,12 +305,27 @@ function Login() {
                     onChange={e => setRegReferralCode(e.target.value)}
                   />
                 </div>
+                
+                {otpSent && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Email OTP</label>
+                    <input 
+                      type="text" 
+                      className="w-full px-4 py-2.5 rounded-xl border border-pastel-purple bg-pastel-purple/5 text-sm focus:outline-none focus:ring-2 focus:ring-pastel-purple"
+                      placeholder="Enter 6-digit OTP"
+                      value={regOtp}
+                      onChange={e => setRegOtp(e.target.value)}
+                      required
+                    />
+                  </div>
+                )}
+                
                 <button 
                   type="submit" 
                   disabled={loading}
                   className="w-full py-3 bg-pastel-purple hover:bg-pastel-purple-dark text-white rounded-xl font-bold shadow-md hover-scale text-sm"
                 >
-                  Register Account
+                  {otpSent ? "Verify & Register" : "Send OTP Verification"}
                 </button>
               </form>
             <div className="flex justify-between mt-4">

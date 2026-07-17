@@ -23,6 +23,8 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.web.client.RestTemplate;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
@@ -37,6 +39,11 @@ import java.util.*;
 public class CustomerController {
 
     private static final Logger logger = LoggerFactory.getLogger(CustomerController.class);
+
+    @Value("${ai.service.url}")
+    private String aiServiceUrl;
+
+    private final RestTemplate restTemplate = new RestTemplate();
 
     @Autowired
     private SaleRepository saleRepository;
@@ -169,7 +176,13 @@ public class CustomerController {
     @GetMapping("/offers")
     public ResponseEntity<?> getPersonalizedOffers(HttpServletRequest request) {
         Integer customerId = (Integer) request.getAttribute("userId");
-        logger.info("Fetching personalized campaigns for customer ID: {}", customerId);
+        logger.info("Fetching personalized AI campaigns for customer ID: {}", customerId);
+
+        String customerName = "Valued Customer";
+        Optional<com.smartretail.smart_retail_management_system.model.User> userOpt = userRepository.findById(customerId);
+        if (userOpt.isPresent()) {
+            customerName = userOpt.get().getName();
+        }
 
         Optional<CustomerSegment> segmentOpt = customerSegmentRepository.findByCustomerId(customerId);
         String label = segmentOpt.map(CustomerSegment::getSegmentLabel).orElse("New");
@@ -195,43 +208,54 @@ public class CustomerController {
         } catch (Exception e) {
             logger.warn("Could not retrieve customer category data: {}", e.getMessage());
         }
-
-        List<Map<String, String>> offersList = new ArrayList<>();
-
-        if ("High-Value".equals(label)) {
-            Map<String, String> offer = new HashMap<>();
-            offer.put("title", "Premium Customer 10% Cash Back");
-            offer.put("description", "Flat 10% cashback credited as points on your next checkout in the " + topCategory + " department.");
-            offer.put("code", "VIP10BACK");
-            offersList.add(offer);
-        } else if ("Loyal".equals(label)) {
-            Map<String, String> offer = new HashMap<>();
-            offer.put("title", "Loyalty Reward: Free Item!");
-            offer.put("description", "Buy 2 get 1 Free on your favorite products in " + topCategory + " this week.");
-            offer.put("code", "LOYALTYB2G1");
-            offersList.add(offer);
-        } else if ("At-Risk".equals(label)) {
-            Map<String, String> offer = new HashMap<>();
-            offer.put("title", "We Miss You: ₹500 Gift Voucher");
-            offer.put("description", "Save ₹500 on your next basket of ₹3,000 or above at any branch store.");
-            offer.put("code", "COMEBACK500");
-            offersList.add(offer);
-        } else {
-            // New
-            Map<String, String> offer = new HashMap<>();
-            offer.put("title", "New Customer Welcome Pack");
-            offer.put("description", "Save ₹150 on your next grocery check-out. Thank you for joining us!");
-            offer.put("code", "WELCOME150");
-            offersList.add(offer);
+        
+        int points = 0;
+        try {
+            Query ptsQuery = entityManager.createNativeQuery("SELECT COALESCE(SUM(points_delta), 0) FROM retail_branch.loyalty_transactions WHERE customer_id = :customerId");
+            ptsQuery.setParameter("customerId", customerId);
+            List<?> ptsResult = ptsQuery.getResultList();
+            if (!ptsResult.isEmpty()) {
+                points = ((Number) ptsResult.get(0)).intValue();
+            }
+        } catch (Exception e) {
+            logger.warn("Could not retrieve customer points: {}", e.getMessage());
         }
 
-        // Generic offer based on top category
-        Map<String, String> catOffer = new HashMap<>();
-        catOffer.put("title", "Special " + topCategory + " Discount");
-        catOffer.put("description", "Get 10% discount on your most purchased category: " + topCategory + " items this month.");
-        catOffer.put("code", "MYFAV" + topCategory.toUpperCase().substring(0, Math.min(topCategory.length(), 4)));
-        offersList.add(catOffer);
-
-        return ResponseEntity.ok(offersList);
+        try {
+            String url = aiServiceUrl + "/generate-offer";
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            
+            Map<String, Object> payload = new HashMap<>();
+            payload.put("customer_name", customerName);
+            payload.put("segment", label);
+            payload.put("top_category", topCategory);
+            payload.put("points", points);
+            
+            org.springframework.http.HttpEntity<Map<String, Object>> entity = new org.springframework.http.HttpEntity<>(payload, headers);
+            Map<String, Object> response = restTemplate.postForObject(url, entity, Map.class);
+            
+            String offerText = response != null && response.containsKey("offer") ? (String) response.get("offer") : "Enjoy an exclusive discount on your next visit!";
+            
+            List<Map<String, String>> offersList = new ArrayList<>();
+            Map<String, String> aiOffer = new HashMap<>();
+            aiOffer.put("title", "Your Exclusive AI Campaign");
+            aiOffer.put("description", offerText);
+            aiOffer.put("code", "SMART" + Math.round(Math.random() * 1000));
+            offersList.add(aiOffer);
+            
+            return ResponseEntity.ok(offersList);
+        } catch (Exception e) {
+            logger.error("AI service generate-offer failed: {}", e.getMessage());
+            
+            // Fallback to static offers if AI fails
+            List<Map<String, String>> fallbackList = new ArrayList<>();
+            Map<String, String> catOffer = new HashMap<>();
+            catOffer.put("title", "Special " + topCategory + " Discount");
+            catOffer.put("description", "Get 10% discount on your most purchased category: " + topCategory + " items this month.");
+            catOffer.put("code", "MYFAV" + topCategory.toUpperCase().substring(0, Math.min(topCategory.length(), 4)));
+            fallbackList.add(catOffer);
+            return ResponseEntity.ok(fallbackList);
+        }
     }
 }

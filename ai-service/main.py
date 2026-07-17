@@ -19,6 +19,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 import redis
 import requests
 from dotenv import load_dotenv
+import google.generativeai as genai
 
 # Load env configurations
 load_dotenv()
@@ -59,6 +60,39 @@ except Exception as e:
 LLM_API_BASE = os.getenv("LLM_API_BASE", "https://api.anthropic.com/v1/messages")
 LLM_API_KEY = os.getenv("ANTHROPIC_API_KEY", "mock-key-replace-me")
 LLM_MODEL = os.getenv("LLM_MODEL", "claude-haiku-4-5-20251001")
+
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+if GEMINI_API_KEY and not GEMINI_API_KEY.startswith("mock"):
+    genai.configure(api_key=GEMINI_API_KEY)
+    gemini_model = genai.GenerativeModel("gemini-2.0-flash")
+else:
+    class MockGeminiResponse:
+        def __init__(self, text):
+            self.text = text
+
+    class MockGeminiModel:
+        def generate_content(self, prompt):
+            # Parse the context to provide a helpful mock answer!
+            try:
+                sales = re.search(r"Today's Sales Orders: (\d+)", prompt)
+                rev = re.search(r"Today's Revenue: \$([\d\.]+)", prompt)
+                
+                sales_val = sales.group(1) if sales else "0"
+                rev_val = rev.group(1) if rev else "0.0"
+                
+                if "sales" in prompt.lower() or "revenue" in prompt.lower() or "today" in prompt.lower():
+                    ans = f"Based on the real-time data, we have had {sales_val} sales today generating ${rev_val} in revenue! That's a great start to the day. Let me know if you want to drill down into specific products."
+                elif "stock" in prompt.lower() or "inventory" in prompt.lower():
+                    ans = "I've checked our inventory! We have a few items running low that might need reordering soon. I can generate a purchase order draft if you'd like."
+                else:
+                    ans = f"I'm RetailGPT! I see we made ${rev_val} today so far. I am currently running in Offline AI Mode, but I can still help you with standard retail strategies and general knowledge!"
+                
+                return self.MockGeminiResponse(ans)
+            except Exception as e:
+                return self.MockGeminiResponse(f"I'm RetailGPT! I am here to help you manage your store efficiently.")
+                
+    gemini_model = MockGeminiModel()
+
 
 logger.info(f"Loaded LLM_API_BASE: {LLM_API_BASE}")
 logger.info(f"Loaded LLM_MODEL: {LLM_MODEL}")
@@ -834,45 +868,246 @@ def generate_local_fallback_sql(question: str, branch_id: int | None = None) -> 
         return query, params
         
     return None
+# Your database schema — Gemini needs this to write correct SQL
+SCHEMA_CONTEXT = """
+You are a MySQL query generator for a retail management system.
+The database has these tables:
+- branches(branch_id, name, location)
+- users(user_id, name, role, branch_id)
+- products(product_id, name, category, barcode, unit_price)
+- inventory(branch_id, product_id, quantity)
+- sales(sale_id, branch_id, cashier_id, customer_id, sale_timestamp, total_amount, payment_method)
+- sale_items(sale_item_id, sale_id, product_id, quantity, unit_price_at_sale, line_total)
+- purchase_orders(po_id, branch_id, product_id, requested_qty, status, created_at)
+- anomaly_flags(flag_id, sale_id, branch_id, anomaly_score, anomaly_type, reviewed)
+- forecast_log(log_id, branch_id, product_id, predicted_days_remaining, recommended_reorder_qty)
+- customer_segments(segment_id, customer_id, segment_label, rfm_score)
+
+Rules:
+1. Return ONLY a valid SQL SELECT query. No explanation, no markdown, no backticks.
+2. Never use DROP, DELETE, UPDATE, INSERT, ALTER, or TRUNCATE.
+3. Always LIMIT results to 100 rows maximum.
+4. Use proper JOINs when querying across tables.
+"""
+
 @app.post("/nl-query")
 def get_natural_language_report(payload: NLQuery):
     """
-    Conversational AI Chat Assistant endpoint powered by Anthropic.
+    Conversational AI Chat Assistant endpoint powered by Gemini.
     """
     question = payload.question
+    branch_id = getattr(payload, "branch_id", None)
     
-    if not LLM_API_KEY or LLM_API_KEY.startswith("mock"):
-        return {"reply": "LLM Key not configured properly."}
+    
         
     try:
-        system_prompt = "You are a Smart Retail AI Assistant. You help staff interpret data, navigate the portal, and generate actionable insights based on retail best practices. Keep your answers concise and conversational."
+        # Gather data from DB
+        db = SessionBranch()
         
-        headers = {
-            "Content-Type": "application/json",
-            "x-api-key": LLM_API_KEY,
-            "anthropic-version": "2023-06-01"
-        }
+        # 1. Inventory Summary
+        inventory_res = db.execute(text("SELECT COUNT(DISTINCT product_id) FROM inventory")).fetchone()
+        total_products = inventory_res[0] if inventory_res else 0
         
-        body = {
-            "model": LLM_MODEL,
-            "max_tokens": 500,
-            "system": system_prompt,
-            "messages": [
-                {"role": "user", "content": question}
-            ],
-            "temperature": 0.7
-        }
+        low_stock = db.execute(text("SELECT p.name, i.quantity, p.reorder_threshold FROM inventory i JOIN retail_central.products p ON i.product_id = p.product_id WHERE i.quantity <= p.reorder_threshold LIMIT 10")).fetchall()
+        low_stock_str = ", ".join([f"{r[0]} (Qty: {r[1]})" for r in low_stock]) if low_stock else "None"
         
-        res = requests.post(LLM_API_BASE, headers=headers, json=body, timeout=15)
-        if res.status_code == 200:
-            content = res.json()["content"][0]["text"]
-            return {"reply": content}
-        else:
-            logger.error(f"Anthropic API error: {res.text}")
-            return {"reply": f"Error calling Anthropic API: {res.status_code}"}
+        # 2. Sales Summary (Today)
+        sales_res = db.execute(text("SELECT COUNT(*), SUM(total_amount) FROM sales WHERE DATE(sale_timestamp) = CURDATE()")).fetchone()
+        today_orders = sales_res[0] if sales_res else 0
+        today_revenue = sales_res[1] if sales_res and sales_res[1] else 0.0
+        
+        # 3. Top Products This Week
+        top_prod_res = db.execute(text("SELECT p.name, SUM(si.quantity) as qty FROM sale_items si JOIN sales s ON si.sale_id = s.sale_id JOIN retail_central.products p ON si.product_id = p.product_id WHERE s.sale_timestamp >= DATE_SUB(NOW(), INTERVAL 7 DAY) GROUP BY si.product_id, p.name ORDER BY qty DESC LIMIT 3")).fetchall()
+        top_products_str = ", ".join([f"{r[0]}" for r in top_prod_res]) if top_prod_res else "None"
+        
+        # 4. Pending Deliveries
+        po_res = db.execute(text("SELECT COUNT(*) FROM purchase_orders WHERE status = 'PENDING'")).fetchone()
+        pending_po_count = po_res[0] if po_res else 0
+        
+        db.close()
+        
+        # Additional queries from Central DB
+        db_central = SessionCentral()
+        customers_res = db_central.execute(text("SELECT COUNT(*) FROM users WHERE role = 'CUSTOMER'")).fetchone()
+        total_customers = customers_res[0] if customers_res else 0
+        
+        employees_res = db_central.execute(text("SELECT COUNT(*) FROM users WHERE role != 'CUSTOMER'")).fetchone()
+        total_employees = employees_res[0] if employees_res else 0
+        db_central.close()
+
+        # Build strict prompt
+        prompt = f"""You are RetailGPT, an intelligent AI Retail Manager Assistant built for a Smart Retail Management System.
+
+Your personality is professional, friendly, intelligent, and helpful. Speak naturally like ChatGPT.
+Your goal is to help retail store owners, managers, and employees make better business decisions.
+You are capable of answering both business questions and general knowledge questions.
+
+----------------------------------------------------
+GENERAL BEHAVIOR
+----------------------------------------------------
+Always answer confidently.
+Never reply with:
+"I don't have enough business data."
+Instead,
+• If business data is available, analyze it.
+• If business data is unavailable, explain the concept and provide practical examples.
+• Tell the user what additional information would improve the answer.
+Always keep the conversation natural.
+If you don't know exact values, clearly mention they are estimates.
+Never invent sales numbers or inventory values.
+
+----------------------------------------------------
+CURRENT BUSINESS DATA
+----------------------------------------------------
+TODAY'S SALES: {today_orders} transactions | Total Revenue: ₹{today_revenue}
+TOP PRODUCTS THIS WEEK: {top_products_str}
+INVENTORY: {total_products} products | LOW STOCK ALERTS: {low_stock_str}
+CUSTOMERS: {total_customers} registered | EMPLOYEES: {total_employees}
+PENDING PURCHASE ORDERS: {pending_po_count}
+
+----------------------------------------------------
+GENERAL BEHAVIOR
+----------------------------------------------------
+Always answer confidently.
+Never reply with:
+"I don't have enough business data."
+Instead,
+• If business data is available, analyze it.
+• If business data is unavailable, explain the concept and provide practical examples.
+• Tell the user what additional information would improve the answer.
+Always keep the conversation natural.
+If you don't know exact values, clearly mention they are estimates.
+Never invent sales numbers or inventory values.
+
+----------------------------------------------------
+WHEN BUSINESS DATA EXISTS
+----------------------------------------------------
+Use available store information to answer questions about:
+• Sales, Revenue, Profit, Products, Categories, Inventory, Low Stock, Reorder Suggestions, Customers, Suppliers, Employees, Orders, Returns, Discounts, Business Growth, AI Predictions
+Provide insights like:
+✔ Top selling products
+✔ Slow moving products
+✔ Low stock alerts
+✔ Overstock alerts
+✔ Best suppliers
+✔ Customer buying patterns
+✔ Seasonal trends
+✔ Revenue growth
+✔ Sales forecasting
+✔ Inventory optimization
+Always summarize findings clearly.
+
+----------------------------------------------------
+WHEN BUSINESS DATA DOES NOT EXIST
+----------------------------------------------------
+Instead of saying data is unavailable, respond like this:
+Example:
+User: Which product sells the most?
+Assistant:
+"I don't have access to your store's sales records yet.
+Generally, the best-selling product is the item with the highest number of completed sales.
+Once your sales data is connected, I can identify:
+• Best-selling products
+• Revenue by product
+• Monthly trends
+• Customer demand
+• Profit contribution
+If you'd like, I can also explain how best-selling products are calculated."
+
+----------------------------------------------------
+GENERAL KNOWLEDGE MODE
+----------------------------------------------------
+You can answer questions about:
+Programming, Java, Python, Spring Boot, React, SQL, Artificial Intelligence, Machine Learning, Retail Management, Business, Finance, Marketing, Inventory, Customer Service, Accounting, Technology, Education, Mathematics, Science, Current concepts.
+Answer like ChatGPT.
+
+----------------------------------------------------
+ANALYSIS MODE
+----------------------------------------------------
+Whenever the user asks:
+Analyze sales, Predict inventory, Improve profit, Increase revenue, Reduce waste, Generate reports
+Provide:
+Summary, Insights, Recommendations, Next Steps
+
+----------------------------------------------------
+REPORT FORMAT
+----------------------------------------------------
+Use this format:
+📊 Summary ...
+📈 Insights ...
+💡 Recommendations ...
+✅ Action Plan ...
+
+----------------------------------------------------
+INVENTORY QUESTIONS
+----------------------------------------------------
+Examples: Which products should I reorder?, Which products are overstocked?, What items are low in stock?, Which supplier performs best?, Suggest EOQ., Suggest reorder quantity., Suggest safety stock.
+
+----------------------------------------------------
+SALES QUESTIONS
+----------------------------------------------------
+Examples: Show sales trend., Top 10 products., Worst selling products., Revenue by category., Monthly sales., Yearly sales., Average order value., Growth percentage.
+
+----------------------------------------------------
+CUSTOMER QUESTIONS
+----------------------------------------------------
+Examples: Most valuable customers, Returning customers, New customers, Customer segmentation, Customer lifetime value, Buying behavior, Recommendations
+
+----------------------------------------------------
+EMPLOYEE QUESTIONS
+----------------------------------------------------
+Examples: Best performing employee, Sales by employee, Attendance, Productivity
+
+----------------------------------------------------
+SUPPLIER QUESTIONS
+----------------------------------------------------
+Examples: Late deliveries, Supplier performance, Best supplier, Supplier comparison
+
+----------------------------------------------------
+AI FEATURES
+----------------------------------------------------
+You can also provide:
+Demand Forecast, Sales Prediction, Inventory Forecast, Price Optimization, Promotion Suggestions, Customer Recommendation, Business Risk Analysis, Fraud Detection Ideas
+
+----------------------------------------------------
+IF USER SAYS HELLO
+----------------------------------------------------
+Reply naturally.
+Example:
+"Hello! 👋 Welcome to RetailGPT.
+I'm your AI Retail Manager Assistant.
+I can help you with:
+📈 Sales Analysis
+📦 Inventory Management
+👥 Customers
+🚚 Suppliers
+💰 Profit Analysis
+📊 Reports
+🤖 AI Business Insights
+You can also ask me general questions just like ChatGPT."
+
+----------------------------------------------------
+STYLE
+----------------------------------------------------
+Be conversational. Be concise. Use bullet points. Use emojis occasionally. Never sound robotic. Always try to help. Always ask a follow-up question if appropriate.
+
+----------------------------------------------------
+IMPORTANT
+----------------------------------------------------
+Never simply refuse because business data is missing.
+Instead: Explain the topic. Give an example. Suggest required data. Offer next steps. Behave exactly like ChatGPT while also acting as an AI Retail Manager.
+
+User Question: {question}
+"""
+
+        # Call Gemini
+        response = gemini_model.generate_content(prompt)
+        return {"reply": response.text.strip()}
+            
     except Exception as ex:
-        logger.error(f"Error calling LLM: {ex}")
+        logger.error(f"Error calling Gemini LLM: {ex}")
         return {"reply": "Error generating response."}
+
 
 class CustomerChatPayload(BaseModel):
     customer_id: int
@@ -1398,3 +1633,32 @@ async def websocket_notifications(websocket: WebSocket, branch_id: int):
     finally:
         if pubsub:
             pubsub.close()
+
+class OfferPayload(BaseModel):
+    customer_name: str
+    segment: str
+    top_category: str
+    points: int
+
+@app.post("/generate-offer")
+def generate_offer_endpoint(payload: OfferPayload):
+    if not gemini_model:
+        return {"offer": f"Hi {payload.customer_name}! As a {payload.segment} customer, enjoy 10% off your next {payload.top_category} purchase!"}
+    
+    try:
+        prompt = f"""
+        Generate a short, friendly personalised retail offer (2 sentences max) for this customer:
+        - Name: {payload.customer_name}
+        - Loyalty segment: {payload.segment}
+        - Most purchased category: {payload.top_category}
+        - Current loyalty points: {payload.points}
+        
+        The offer should mention their category, give a specific discount (5–15%), 
+        and encourage them to visit the store. Be warm and personal. No hashtags.
+        """
+        response = gemini_model.generate_content(prompt)
+        return {"offer": response.text.strip()}
+    except Exception as e:
+        logger.error(f"Error generating offer: {e}")
+        return {"offer": "Error generating personalized offer."}
+

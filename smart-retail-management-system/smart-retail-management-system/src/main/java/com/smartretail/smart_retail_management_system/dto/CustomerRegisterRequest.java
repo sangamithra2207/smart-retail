@@ -9,4 +9,5 @@ public class CustomerRegisterRequest {
     private String email;
     private String password;
     private String referralCode;
+    private String otp;
 }

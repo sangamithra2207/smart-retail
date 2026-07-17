@@ -162,6 +162,25 @@ public class AiProxyController {
         }
     }
 
+    @PostMapping("/generate-offer")
+    @PreAuthorize("hasAnyRole('MANAGER', 'OWNER')")
+    public ResponseEntity<?> generateOffer(@RequestBody Map<String, Object> body) {
+        logger.info("Proxying generate-offer call to AI service");
+        String url = aiServiceUrl + "/generate-offer";
+        try {
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            HttpEntity<Map<String, Object>> entity = new HttpEntity<>(body, headers);
+            
+            ResponseEntity<Map> response = restTemplate.postForEntity(url, entity, Map.class);
+            return ResponseEntity.ok(response.getBody());
+        } catch (Exception e) {
+            logger.error("AI service generate-offer failed: {}", e.getMessage());
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Collections.singletonMap("error", "Offer generation failed: " + e.getMessage()));
+        }
+    }
+
     @PostMapping("/shelf-audit")
     public ResponseEntity<?> shelfAudit(@RequestParam("branchId") Integer branchId, @RequestParam("file") MultipartFile file) {
         logger.info("Proxying shelf-audit for branch: {} with file: {}", branchId, file.getOriginalFilename());

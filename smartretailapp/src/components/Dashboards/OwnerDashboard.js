@@ -24,6 +24,7 @@ function OwnerDashboard() {
   const [nlQuery, setNlQuery] = useState('');
   const [nlResult, setNlResult] = useState(null);
   const [usersList, setUsersList] = useState([]);
+  const [inventoryList, setInventoryList] = useState([]);
   
   // Advanced Owner Features States
   const [simBranch, setSimBranch] = useState('1');
@@ -82,6 +83,11 @@ function OwnerDashboard() {
         // Staff performance leaderboard
         const perfRes = await fetch(`${API_BASE}/ai/staff-performance`, { headers: fetchHeaders() });
         if (perfRes.ok) setStaffPerformanceList(await perfRes.json());
+      }
+      else if (activeTab === 'INVENTORY') {
+        // Fetch inventory for default branch 1
+        const invRes = await fetch(`${API_BASE}/inventory/1`, { headers: fetchHeaders() });
+        if (invRes.ok) setInventoryList(await invRes.json());
       }
     } catch (err) {
       console.error("Error fetching analytics", err);
@@ -279,7 +285,8 @@ function OwnerDashboard() {
             { id: 'OVERVIEW', label: 'Cross-Branch Overview', icon: LayoutDashboard },
             { id: 'INSIGHTS', label: 'AI Operations Insights', icon: Brain },
             { id: 'REPORTS', label: 'NL Database Reporting', icon: FileText },
-            { id: 'STAFF', label: 'Staff Management', icon: Users }
+            { id: 'STAFF', label: 'Staff Management', icon: Users },
+            { id: 'INVENTORY', label: 'Inventory Management', icon: Package }
           ].map(tab => {
             const Icon = tab.icon;
             return (
@@ -612,6 +619,11 @@ function OwnerDashboard() {
                   <span className="font-bold text-slate-700 dark:text-slate-200 block mb-1">Generated SQL Statement:</span>
                   {nlResult.generated_sql}
                 </div>
+                {nlResult.reply ? (
+                  <div className="p-4 bg-pastel-purple/10 text-pastel-purple rounded-xl font-medium">
+                    {nlResult.reply}
+                  </div>
+                ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
@@ -632,6 +644,7 @@ function OwnerDashboard() {
                     </tbody>
                   </table>
                 </div>
+                )}
               </div>
             )}
           </div>
@@ -695,7 +708,7 @@ function OwnerDashboard() {
                     >
                       <option value="MANAGER">MANAGER</option>
                       <option value="CASHIER">CASHIER</option>
-                      <option value="OWNER">OWNER</option>
+                      <option value="SUPPLIER">SUPPLIER</option>
                     </select>
                   </div>
                   <div>
@@ -814,6 +827,129 @@ function OwnerDashboard() {
               </div>
             </div>
 
+          </div>
+        )}
+
+        {/* Tab 5: Inventory Management */}
+        {activeTab === 'INVENTORY' && (
+          <div className="flex flex-col gap-6 animate-fade-in">
+            <div className="bg-white dark:bg-slate-800 p-6 rounded-2xl shadow-sm border border-slate-100 dark:border-slate-700">
+              <div className="flex justify-between items-center mb-6">
+                <h3 className="text-lg font-bold text-slate-800 dark:text-white flex items-center gap-2">
+                  <Package className="h-5 w-5 text-pastel-blue-dark" />
+                  Product Inventory
+                </h3>
+                <button 
+                  onClick={() => {
+                    const name = prompt("Product Name:");
+                    if (!name) return;
+                    const category = prompt("Category:");
+                    const barcode = prompt("Barcode (e.g., 8901234567890):");
+                    const price = parseFloat(prompt("Unit Price:") || "0");
+                    const threshold = parseInt(prompt("Reorder Threshold:") || "10");
+                    
+                    fetch(`${API_BASE}/admin/products`, {
+                      method: 'POST',
+                      headers: fetchHeaders(),
+                      body: JSON.stringify({
+                        name: name,
+                        category: category,
+                        barcode: barcode,
+                        unitPrice: price,
+                        reorderThreshold: threshold
+                      })
+                    }).then(res => res.json()).then(data => {
+                      if (data.productId) {
+                        showToast("Product created successfully!");
+                        fetchData();
+                      } else {
+                        showToast("Failed to create product.", "error");
+                      }
+                    });
+                  }}
+                  className="bg-pastel-blue text-pastel-blue-dark hover:bg-pastel-blue-dark hover:text-white transition-colors px-4 py-2 rounded-xl font-bold text-sm flex items-center gap-2"
+                >
+                  <Plus className="h-4 w-4" /> Add Product
+                </button>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-100 dark:border-slate-700 text-xs uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                      <th className="pb-3 font-semibold">Product</th>
+                      <th className="pb-3 font-semibold">Category</th>
+                      <th className="pb-3 font-semibold">Price</th>
+                      <th className="pb-3 font-semibold">Stock</th>
+                      <th className="pb-3 font-semibold text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {inventoryList.map(item => {
+                      const isLowStock = item.quantity <= item.reorderThreshold;
+                      return (
+                        <tr key={item.productId} className="border-b border-slate-50 dark:border-slate-700/50 hover:bg-slate-50 dark:hover:bg-slate-700/30 transition-colors">
+                          <td className="py-3">
+                            <div className="font-bold text-slate-700 dark:text-slate-200 text-sm">{item.name}</div>
+                            <div className="text-[10px] text-slate-400">{item.barcode || '-'}</div>
+                          </td>
+                          <td className="py-3 text-sm text-slate-600 dark:text-slate-400">{item.category}</td>
+                          <td className="py-3 text-sm font-semibold text-slate-700 dark:text-slate-200">₹{item.unitPrice}</td>
+                          <td className="py-3">
+                            <div className="flex items-center gap-2">
+                              <span className={`text-sm font-bold ${isLowStock ? 'text-pastel-red-dark' : 'text-slate-700 dark:text-slate-200'}`}>
+                                {item.quantity}
+                              </span>
+                              {isLowStock && (
+                                <span className="bg-pastel-red text-rose-800 text-[9px] font-bold px-1.5 py-0.5 rounded-md flex items-center gap-1">
+                                  <AlertTriangle className="h-3 w-3" /> Low Stock
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-slate-400">Threshold: {item.reorderThreshold}</div>
+                          </td>
+                          <td className="py-3 text-right">
+                            <button 
+                              onClick={() => {
+                                const newQty = prompt(`Enter new stock quantity for ${item.name}:`, item.quantity);
+                                if (newQty !== null) {
+                                  fetch(`${API_BASE}/inventory/adjust`, {
+                                    method: 'PUT',
+                                    headers: fetchHeaders(),
+                                    body: JSON.stringify({
+                                      branchId: 1,
+                                      productId: item.productId,
+                                      quantity: parseInt(newQty)
+                                    })
+                                  }).then(res => {
+                                    if(res.ok) {
+                                      showToast("Stock updated successfully");
+                                      fetchData();
+                                    } else {
+                                      showToast("Failed to update stock", "error");
+                                    }
+                                  });
+                                }
+                              }}
+                              className="text-xs font-bold text-pastel-blue-dark hover:text-blue-700 bg-pastel-blue/30 px-3 py-1 rounded-lg transition-colors"
+                            >
+                              Update Stock
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {inventoryList.length === 0 && (
+                      <tr>
+                        <td colSpan="5" className="py-8 text-center text-slate-400 text-sm">
+                          No products found.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
         )}
 
